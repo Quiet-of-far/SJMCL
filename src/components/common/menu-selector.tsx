@@ -11,9 +11,10 @@ import {
   Text,
   VStack,
 } from "@chakra-ui/react";
-import React from "react";
+import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { LuChevronDown, LuChevronUp } from "react-icons/lu";
+import { useLauncherConfig } from "@/contexts/config";
 
 type OptionValue = string;
 type OptionLabel = React.ReactNode | { title: string; desc: string };
@@ -46,9 +47,21 @@ export const MenuSelector: React.FC<MenuSelectorProps> = ({
   fontSize = "xs",
   buttonProps,
   menuListProps,
+  modifiers,
   ...menuProps
 }) => {
   const { t } = useTranslation();
+  const { config } = useLauncherConfig();
+  const isLinux = config.basicInfo.osType === "linux";
+  const menuModifiers = useMemo<MenuProps["modifiers"]>(() => {
+    if (!isLinux) return modifiers;
+
+    // WebKitGTK can fail to paint transform-positioned menus in non-scrolling containers.
+    return [
+      ...(modifiers ?? []),
+      { name: "computeStyles", options: { gpuAcceleration: false } },
+    ];
+  }, [isLinux, modifiers]);
   const buildOptions = (opt: MenuSelectorOption) =>
     typeof opt === "string" ? { value: opt, label: opt } : opt;
 
@@ -97,7 +110,7 @@ export const MenuSelector: React.FC<MenuSelectorProps> = ({
   };
 
   return (
-    <Menu closeOnSelect={!multiple} {...menuProps}>
+    <Menu closeOnSelect={!multiple} modifiers={menuModifiers} {...menuProps}>
       <MenuButton
         as={Button}
         rightIcon={
