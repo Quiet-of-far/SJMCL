@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - test-build
     paths:
       - src/**
       - src-tauri/**
+      - .github/workflows/test.yml
   pull_request:
     branches:
       - main
@@ -89,25 +91,37 @@ jobs:
 
   Build:
     needs: changes
-    if: needs.changes.outputs.should_run_build == 'true'
-    runs-on: ${{ matrix.platform }}
+    if: needs.changes.outputs.should_run_build == 'true' || github.ref_name == 'test-build'
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # - platform: macos-latest
-          #   args: '--target aarch64-apple-darwin'
-          - platform: 'ubuntu-latest'
-          - platform: 'windows-latest'
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux
+            arch: x86_64
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux
+            arch: aarch64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            platform: macos
+            arch: x86_64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos
+            arch: aarch64
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Install dependencies (Ubuntu only)
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
       - uses: actions/setup-node@v4
         with:
@@ -118,18 +132,27 @@ jobs:
           run_install: false
       - run: pnpm install --frozen-lockfile
 
+      - name: Remove Font files (MacOS)
+        if: matrix.platform == 'macos'
+        run: |
+          rm -r public/fonts/Sinter/
+          rm src/styles/fonts.css
+          touch src/styles/fonts.css
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
-          key: ${{ matrix.platform }}
+          key: ${{ matrix.os }}-${{ matrix.target }}
 
       - name: Bump version for test build
         run: pnpm run version bump 0.0.1
 
       - name: Test Build
-        run: pnpm tauri build --features devtools --no-bundle -- --profile test-build
+        run: pnpm tauri build --target ${{ matrix.target }} --features devtools ${{ matrix.platform == 'macos' && '--bundles app' || '--no-bundle' }} -- --profile test-build
         env:
           SJMCL_CURSEFORGE_API_KEY: ${{ secrets.SJMCL_CURSEFORGE_API_KEY }}
           # Exposed to Rust as compile-time constants by build.rs (all SJMCL_* env vars).
@@ -138,25 +161,24 @@ jobs:
 
       - name: Build portable artifact
         id: portable
-        if: matrix.platform == 'windows-latest' || matrix.platform == 'ubuntu-latest'
         shell: bash
         run: |
           mkdir -p artifacts
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          if [ "${{ matrix.platform }}" = "windows-latest" ]; then
-            OUTPUT_NAME="SJMCL_${SHORT_SHA}_windows_x86_64_portable.exe"
-            python scripts/release/bundle_portable_assets.py -p "src-tauri/target/test-build/" -o "$OUTPUT_NAME" "SJMCL.exe"
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            OUTPUT_NAME="SJMCL_${SHORT_SHA}_linux_${{ matrix.arch }}_portable"
+            python3 scripts/release/bundle_portable_assets.py -p "src-tauri/target/${{ matrix.target }}/test-build/" -o "$OUTPUT_NAME" "SJMCL"
+            cp "src-tauri/target/${{ matrix.target }}/test-build/$OUTPUT_NAME" artifacts/
           else
-            OUTPUT_NAME="SJMCL_${SHORT_SHA}_linux_x86_64_portable"
-            python scripts/release/bundle_portable_assets.py -p "src-tauri/target/test-build/" -o "$OUTPUT_NAME" "SJMCL"
+            OUTPUT_NAME="SJMCL_${SHORT_SHA}_macos_${{ matrix.arch }}.app.tar.gz"
+            tar -cvzf "artifacts/$OUTPUT_NAME" -C "src-tauri/target/${{ matrix.target }}/test-build/bundle/macos" "SJMCL.app"
           fi
-          cp "src-tauri/target/test-build/$OUTPUT_NAME" artifacts/
           echo "output_name=$OUTPUT_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload portable artifact
-        if: matrix.platform == 'windows-latest' || matrix.platform == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
+          name: ${{ steps.portable.outputs.output_name }}
           path: artifacts/${{ steps.portable.outputs.output_name }}
           archive: false
           if-no-files-found: error
