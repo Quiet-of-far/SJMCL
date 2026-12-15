@@ -52,16 +52,17 @@ export const MenuSelector: React.FC<MenuSelectorProps> = ({
 }) => {
   const { t } = useTranslation();
   const { config } = useLauncherConfig();
-  const isLinux = config.basicInfo.osType === "linux";
+  const isWebKit =
+    config.basicInfo.osType === "linux" || config.basicInfo.osType === "macos";
   const menuModifiers = useMemo<MenuProps["modifiers"]>(() => {
-    if (!isLinux) return modifiers;
+    if (!isWebKit) return modifiers;
 
-    // WebKitGTK can fail to paint transform-positioned menus in non-scrolling containers.
+    // WebKit can fail to paint transform-positioned menus in non-scrolling containers.
     return [
       ...(modifiers ?? []),
       { name: "computeStyles", options: { gpuAcceleration: false } },
     ];
-  }, [isLinux, modifiers]);
+  }, [isWebKit, modifiers]);
   const buildOptions = (opt: MenuSelectorOption) =>
     typeof opt === "string" ? { value: opt, label: opt } : opt;
 
